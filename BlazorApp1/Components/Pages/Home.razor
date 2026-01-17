@@ -1,0 +1,72 @@
+﻿@page "/"
+@rendermode InteractiveServer
+
+
+@using BlazorApp1.Data
+@using BlazorApp1.Models
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.AspNetCore.Components.Authorization
+
+@inject ApplicationDbContext Db
+@inject UserManager<ApplicationUser> UserManager
+@inject NavigationManager Navigation
+@inject AuthenticationStateProvider AuthStateProvider
+
+<h1>Home</h1>
+
+<AuthorizeView>
+    <Authorized>
+        <button class="btn btn-primary" @onclick="GenerateLink">
+            Vygenerovat odkaz
+        </button>
+
+        @if (!string.IsNullOrEmpty(GeneratedLink))
+        {
+            <p class="mt-3">
+                Váš odkaz:
+                <a href="@GeneratedLink">@GeneratedLink</a>
+            </p>
+        }
+    </Authorized>
+
+    <NotAuthorized>
+        <p>Přihlaste se.</p>
+    </NotAuthorized>
+</AuthorizeView>
+
+@code {
+    private string? GeneratedLink;
+
+    private async Task GenerateLink()
+    {
+        Console.WriteLine("GenerateLink clicked");
+
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+
+        if (user.Identity?.IsAuthenticated != true)
+            return;
+        Console.WriteLine($"User authenticated: {user.Identity?.IsAuthenticated}");
+
+        var appUser = await UserManager.GetUserAsync(user);
+        if (appUser == null)
+            return;
+            Console.WriteLine($"AppUser: {appUser?.Email}");
+
+        var token = Guid.NewGuid().ToString("N");
+
+        var link = new CalendarLink
+        {
+            UserId = appUser.Id,
+            Token = token,
+            CreatedAt = DateTime.UtcNow,
+            IsUsed = false
+        };
+
+        Db.CalendarLinks.Add(link);
+        await Db.SaveChangesAsync();
+        Console.WriteLine($"AppUser: {appUser?.Email}");
+
+        GeneratedLink = $"{Navigation.BaseUri}book/{token}";
+    }
+}
