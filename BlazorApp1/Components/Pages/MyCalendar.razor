@@ -1,0 +1,166 @@
+﻿@page "/my-calendar"
+@rendermode InteractiveServer
+
+@using BlazorApp1.Data
+@using BlazorApp1.Models
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.EntityFrameworkCore
+@using BlazorApp1.Components.Shared
+
+@inject ApplicationDbContext Db
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager Navigation
+
+<div class="max-w-4xl mx-auto px-4 py-6">
+
+    <!-- HEADER -->
+    <h1 class="text-3xl font-semibold mb-6">Můj kalendář</h1>
+
+    <!-- MONTH NAVIGATION -->
+    <div class="flex items-center justify-center gap-4 mb-6">
+        <button class="px-3 py-1 rounded border hover:bg-gray-100"
+                @onclick="PrevMonth">
+            ←
+        </button>
+
+        <div class="text-lg font-medium">
+            @CurrentMonth.ToString("MMMM yyyy")
+        </div>
+
+        <button class="px-3 py-1 rounded border hover:bg-gray-100"
+                @onclick="NextMonth">
+            →
+        </button>
+    </div>
+
+    <!-- CALENDAR -->
+    <div class="bg-white rounded-xl shadow p-4 mb-8">
+        <MonthCalendar Month="@CurrentMonth"
+                       DaySelected="OnDaySelected"
+                       HighlightedDays="DaysWithAppointments" />
+    </div>
+
+    <!-- DAY DETAIL -->
+    @if (SelectedDate != null)
+    {
+        <div>
+            <h2 class="text-xl font-semibold mb-4">
+                Schůzky dne @SelectedDate.Value.ToString("dd.MM.yyyy")
+            </h2>
+
+            @if (AppointmentsForSelectedDay.Count == 0)
+            {
+                <p class="text-gray-500">Žádné schůzky</p>
+            }
+            else
+            {
+                <div class="space-y-3">
+                    @foreach (var a in AppointmentsForSelectedDay)
+                    {
+                        <div class="flex justify-between items-center p-4 border rounded-lg hover:bg-gray-50">
+                            <div>
+                                <div class="font-medium">
+                                    @a.Start:HH:mm–@a.End:HH:mm
+                                </div>
+                                <div class="text-sm text-gray-600">
+                                    @a.VisitorFirstName @a.VisitorLastName
+                                </div>
+                            </div>
+
+                            <div class="flex gap-2">
+
+                                <button class="px-3 py-1 text-sm bg-red-500 text-white rounded hover:bg-red-600"
+                                        @onclick="() => Cancel(a)">
+                                    Zrušit
+                                </button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private DateTime CurrentMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime? SelectedDate;
+
+    private List<DateTime> DaysWithAppointments = new();
+    private List<Appointment> AppointmentsForSelectedDay = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadMonth();
+    }
+
+    private async Task LoadMonth()
+    {
+        SelectedDate = null;
+        AppointmentsForSelectedDay.Clear();
+        DaysWithAppointments.Clear();
+
+        var auth = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = await UserManager.GetUserAsync(auth.User);
+        if (user == null)
+            return;
+
+        var from = new DateTime(CurrentMonth.Year, CurrentMonth.Month, 1);
+        var to = from.AddMonths(1);
+
+        var appointments = await Db.Appointments
+            .Where(a =>
+                a.OwnerUserId == user.Id &&
+                !a.IsCancelled &&
+                a.Start >= from &&
+                a.Start < to)
+            .ToListAsync();
+
+        DaysWithAppointments = appointments
+            .Select(a => a.Start.Date)
+            .Distinct()
+            .ToList();
+    }
+
+    private async Task OnDaySelected(DateTime date)
+    {
+        SelectedDate = date;
+
+        var auth = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = await UserManager.GetUserAsync(auth.User);
+        if (user == null)
+            return;
+
+        AppointmentsForSelectedDay = await Db.Appointments
+            .Where(a =>
+                a.OwnerUserId == user.Id &&
+                !a.IsCancelled &&
+                a.Start.Date == date.Date)
+            .OrderBy(a => a.Start)
+            .ToListAsync();
+    }
+
+    private async Task PrevMonth()
+    {
+        CurrentMonth = CurrentMonth.AddMonths(-1);
+        await LoadMonth();
+    }
+
+    private async Task NextMonth()
+    {
+        CurrentMonth = CurrentMonth.AddMonths(1);
+        await LoadMonth();
+    }
+
+    private async Task Cancel(Appointment appt)
+    {
+        appt.IsCancelled = true;
+        await Db.SaveChangesAsync();
+
+        AppointmentsForSelectedDay.Remove(appt);
+        DaysWithAppointments.Remove(appt.Start.Date);
+    }
+
+}

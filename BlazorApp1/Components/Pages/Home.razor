@@ -1,0 +1,174 @@
+﻿@page "/"
+@rendermode InteractiveServer
+
+@using BlazorApp1.Data
+@using BlazorApp1.Models
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.AspNetCore.Components.Authorization
+@inject IJSRuntime JS
+
+@inject ApplicationDbContext Db
+@inject UserManager<ApplicationUser> UserManager
+@inject NavigationManager Navigation
+@inject AuthenticationStateProvider AuthStateProvider
+
+<div class="min-h-screen bg-gray-50 text-gray-900">
+
+    <div class="max-w-3xl mx-auto px-4 py-10">
+
+        <!-- HERO -->
+        <div class="text-center mb-10">
+            <h1 class="text-4xl font-semibold mb-3">
+                Sjednávání schůzek
+            </h1>
+            <p class="text-gray-500">
+                Vytvořte odkaz pro sjednání schůzky a sdílejte jej s ostatními
+            </p>
+        </div>
+
+        <AuthorizeView>
+            <Authorized>
+                <div class="bg-white rounded-2xl shadow p-6 text-center">
+
+                    <!-- GENERATE BUTTON -->
+                    <button class="px-6 py-3 rounded-lg text-lg font-medium
+                                   flex items-center justify-center gap-3
+                                   @(IsGenerating ? "bg-blue-400 cursor-not-allowed" : "bg-blue-600 hover:bg-blue-700")
+                                   text-white transition"
+                            disabled="@IsGenerating"
+                            @onclick="GenerateLink">
+
+                        @if (IsGenerating)
+                        {
+                            <svg class="w-5 h-5 animate-spin"
+                                 viewBox="0 0 24 24">
+                                <circle class="opacity-25"
+                                        cx="12" cy="12" r="10"
+                                        stroke="currentColor"
+                                        stroke-width="4" />
+                                <path class="opacity-75"
+                                      fill="currentColor"
+                                      d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+                            </svg>
+                            <span>Generuji…</span>
+                        }
+                        else
+                        {
+                            <span>Vygenerovat odkaz</span>
+                        }
+                    </button>
+
+                    @if (!string.IsNullOrEmpty(GeneratedLink))
+                    {
+                        <div class="mt-6 text-left space-y-2">
+                            <p class="text-sm text-gray-500">
+                                Váš unikátní odkaz:
+                            </p>
+
+                            <div class="flex items-center gap-2">
+                                <input class="flex-1 border rounded-lg px-3 py-2 text-sm"
+                                       readonly
+                                       value="@GeneratedLink" />
+
+                                <button class="px-3 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-sm"
+                                        @onclick="CopyLink">
+                                    📋 Kopírovat
+                                </button>
+
+                                <a class="px-3 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-sm"
+                                   href="@GeneratedLink"
+                                   target="_blank">
+                                    Otevřít
+                                </a>
+                            </div>
+
+                            <p class="text-xs text-gray-400">
+                                Každý odkaz lze použít pouze jednou.
+                            </p>
+                        </div>
+                    }
+
+                </div>
+            </Authorized>
+
+            <NotAuthorized>
+                <div class="bg-white rounded-2xl shadow p-6 text-center">
+                    <p class="text-gray-600 mb-4">
+                        Pro vytvoření odkazu se prosím přihlaste.
+                    </p>
+
+                    <a href="/login"
+                       class="inline-block px-6 py-3 rounded-lg bg-blue-600 text-white hover:bg-blue-700">
+                        Přihlásit se
+                    </a>
+                </div>
+            </NotAuthorized>
+        </AuthorizeView>
+    </div>
+
+    <!-- TOAST -->
+    @if (ShowToast)
+    {
+        <div class="fixed bottom-6 right-6 bg-black text-white px-4 py-3 rounded-lg shadow-lg">
+            @ToastMessage
+        </div>
+    }
+</div>
+
+@code {
+    private string? GeneratedLink;
+    private bool IsGenerating;
+
+    private bool ShowToast;
+    private string ToastMessage = "";
+
+    private async Task GenerateLink()
+    {
+        if (IsGenerating) return;
+
+        IsGenerating = true;
+        GeneratedLink = null;
+
+        var auth = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = await UserManager.GetUserAsync(auth.User);
+        if (user == null)
+            return;
+
+        await Task.Delay(500); // UX loading
+
+        var token = Guid.NewGuid().ToString("N");
+
+        Db.CalendarLinks.Add(new CalendarLink
+        {
+            UserId = user.Id,
+            Token = token,
+            CreatedAt = DateTime.UtcNow,
+            IsUsed = false
+        });
+
+        await Db.SaveChangesAsync();
+
+        GeneratedLink = $"{Navigation.BaseUri}book/{token}";
+        IsGenerating = false;
+    }
+
+    private async Task CopyLink()
+    {
+        if (GeneratedLink == null) return;
+
+        await JS.InvokeVoidAsync("navigator.clipboard.writeText", GeneratedLink);
+        ShowToastMessage("Odkaz zkopírován 📋");
+    }
+
+    private async void ShowToastMessage(string message)
+    {
+        ToastMessage = message;
+        ShowToast = true;
+        StateHasChanged();
+
+        await Task.Delay(2500);
+
+        ShowToast = false;
+        StateHasChanged();
+    }
+}

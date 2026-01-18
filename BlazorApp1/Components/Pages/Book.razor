@@ -1,0 +1,364 @@
+﻿@page "/book/{Token}"
+@rendermode InteractiveServer
+
+@using BlazorApp1.Data
+@using BlazorApp1.Models
+@using BlazorApp1.Services
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.EntityFrameworkCore
+@using BlazorApp1.Components.Shared
+
+@inject ApplicationDbContext Db
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager Navigation
+@inject AvailabilityService AvailabilityService
+
+<PageTitle>Sjednat schůzku</PageTitle>
+
+@if (!string.IsNullOrEmpty(Error))
+{
+    <div class="mb-6 p-4 rounded-lg bg-red-100 text-red-800 border border-red-200">
+        @Error
+    </div>
+}
+
+@if (IsLoading)
+{
+    <div class="text-center py-10 text-gray-500">Načítání…</div>
+}
+else if (OwnerUser != null)
+{
+    <div class="max-w-4xl mx-auto px-4 py-8">
+
+        <!-- HEADER -->
+        <div class="text-center mb-8">
+            <h1 class="text-3xl font-semibold mb-2">
+                Sjednat schůzku s
+                @NameDeclension.ToInstrumental(OwnerUser.FirstName)
+                @NameDeclension.LastInitial(OwnerUser.LastName)
+            </h1>
+
+            <p class="text-gray-500">
+                @AppointmentsThisMonthCount schůzek v tomto měsíci
+            </p>
+        </div>
+
+        @if (!string.IsNullOrEmpty(SuccessMessage))
+        {
+            <div class="mb-6 p-4 rounded-lg bg-green-100 text-green-800 text-center">
+                @SuccessMessage
+            </div>
+        }
+
+        <!-- MONTH NAV -->
+        <div class="flex justify-center items-center gap-4 mb-6">
+            <button class="px-3 py-1 rounded bg-gray-100 hover:bg-gray-200 disabled:opacity-40"
+                    disabled="@IsPrevDisabled"
+                    @onclick="PrevMonth">
+                ←
+            </button>
+
+            <span class="font-medium text-lg">
+                @CurrentMonth.ToString("MMMM yyyy")
+            </span>
+
+            <button class="px-3 py-1 rounded bg-gray-100 hover:bg-gray-200 disabled:opacity-40"
+                    disabled="@IsNextDisabled"
+                    @onclick="NextMonth">
+                →
+            </button>
+        </div>
+
+        <!-- CALENDAR -->
+        <div class="bg-white rounded-xl shadow p-4">
+            <MonthCalendar Month="@CurrentMonth"
+                           DaySelected="OnDaySelected"
+                           HighlightedDays="DaysWithAppointments" />
+        </div>
+
+        @if (SelectedDate != null)
+        {
+            <!-- BACKDROP -->
+            <div class="fixed inset-0 bg-black/50 z-40"></div>
+
+            <!-- MODAL -->
+            <div class="fixed inset-0 z-50 flex items-center justify-center px-4">
+                <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg p-6">
+
+                    <h2 class="text-xl font-semibold mb-1">Sjednat schůzku</h2>
+                    <p class="text-gray-500 mb-4">
+                        @SelectedDate.Value.ToString("dd.MM.yyyy")
+                    </p>
+
+                    @if (IsDayFullyBooked)
+                    {
+                        <div class="mb-4 p-3 rounded-lg bg-red-100 text-red-800 border border-red-200 text-sm">
+                            Nelze sjednat více než 3 schůzky za jeden den.
+                        </div>
+                    }
+
+                    <!-- DURATION -->
+                    <div class="flex gap-2 mb-4">
+                        @DurationButton(30)
+                        @DurationButton(45)
+                        @DurationButton(60)
+                    </div>
+
+                    <!-- TIME SLOTS -->
+                    @if (!IsDayFullyBooked)
+                    {
+                        <div class="space-y-2 mb-4 max-h-40 overflow-y-auto">
+                            @foreach (var slot in TimeSlots)
+                            {
+                                <button class="@GetSlotClass(slot)"
+                                        disabled="@slot.Disabled"
+                                        @onclick="() => SelectedSlot = slot">
+                                    @slot.Label
+                                </button>
+                            }
+                        </div>
+                    }
+
+                    <!-- NAME -->
+                    <div class="grid grid-cols-2 gap-3 mb-6">
+                        <input class="border rounded-lg px-3 py-2"
+                               placeholder="Jméno"
+                               @bind="VisitorFirstName" />
+
+                        <input class="border rounded-lg px-3 py-2"
+                               placeholder="Příjmení"
+                               @bind="VisitorLastName" />
+                    </div>
+
+                    <!-- ACTIONS -->
+                    <div class="flex justify-between">
+                        <button class="px-4 py-2 rounded-lg bg-gray-100 hover:bg-gray-200"
+                                @onclick="CloseModal">
+                            Zrušit
+                        </button>
+
+                        <button class="px-4 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40"
+                                disabled="@(!CanConfirm)"
+                                @onclick="ConfirmAppointment">
+                            Potvrdit
+                        </button>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public string Token { get; set; } = string.Empty;
+
+    private bool IsLoading = true;
+    private string? Error;
+    private string? SuccessMessage;
+
+    private ApplicationUser? OwnerUser;
+    private int AppointmentsThisMonthCount;
+
+    private DateTime CurrentMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime? SelectedDate;
+
+    private int SelectedDuration = 30;
+    private List<TimeSlot> TimeSlots = new();
+    private TimeSlot? SelectedSlot;
+
+    private bool IsDayFullyBooked;
+    private List<DateTime> DaysWithAppointments = new();
+
+    private string VisitorFirstName = "";
+    private string VisitorLastName = "";
+
+    private bool CanConfirm =>
+        SelectedDate != null &&
+        SelectedSlot != null &&
+        !IsDayFullyBooked &&
+        !string.IsNullOrWhiteSpace(VisitorFirstName) &&
+        !string.IsNullOrWhiteSpace(VisitorLastName);
+
+    private DateTime MaxMonth =>
+        new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(2);
+
+    private bool IsPrevDisabled =>
+        CurrentMonth <= new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+
+    private bool IsNextDisabled =>
+        CurrentMonth >= MaxMonth;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var link = await Db.CalendarLinks.FirstOrDefaultAsync(x => x.Token == Token);
+        if (link == null || link.IsUsed)
+        {
+            Error = "Odkaz je neplatný.";
+            return;
+        }
+
+        OwnerUser = await UserManager.FindByIdAsync(link.UserId);
+        if (OwnerUser == null)
+        {
+            Error = "Vlastník odkazu nebyl nalezen.";
+            return;
+        }
+
+        await LoadHighlightedDays();
+
+        var from = new DateTime(CurrentMonth.Year, CurrentMonth.Month, 1);
+        var to = from.AddMonths(1);
+
+        AppointmentsThisMonthCount = await Db.Appointments.CountAsync(a =>
+            a.OwnerUserId == OwnerUser.Id &&
+            !a.IsCancelled &&
+            a.Start >= from &&
+            a.Start < to);
+
+        IsLoading = false;
+    }
+
+    private async Task OnDaySelected(DateTime date)
+    {
+        SelectedDate = date;
+        SelectedDuration = 30;
+        await GenerateTimeSlots();
+    }
+
+    private async Task GenerateTimeSlots()
+    {
+        TimeSlots.Clear();
+        SelectedSlot = null;
+        IsDayFullyBooked = false;
+
+        if (SelectedDate == null || OwnerUser == null)
+            return;
+
+        var count = await Db.Appointments.CountAsync(a =>
+            a.OwnerUserId == OwnerUser.Id &&
+            !a.IsCancelled &&
+            a.Start.Date == SelectedDate.Value.Date);
+
+        if (count >= 3)
+        {
+            IsDayFullyBooked = true;
+            return;
+        }
+
+        var slots = await AvailabilityService.GetAvailableSlots(
+            OwnerUser.Id,
+            SelectedDate.Value,
+            SelectedDuration);
+
+        TimeSlots = slots.Select(s => new TimeSlot
+        {
+            Start = s.Start,
+            End = s.End,
+            Disabled = s.Disabled
+        }).ToList();
+    }
+
+    private async Task ConfirmAppointment()
+    {
+        if (!CanConfirm || SelectedSlot == null)
+            return;
+
+        var link = await Db.CalendarLinks.FirstAsync(x => x.Token == Token);
+        if (link.IsUsed)
+        {
+            Error = "Tento odkaz již byl použit.";
+            return;
+        }
+
+        Db.Appointments.Add(new Appointment
+        {
+            OwnerUserId = link.UserId,
+            VisitorFirstName = VisitorFirstName,
+            VisitorLastName = VisitorLastName,
+            Start = SelectedSlot.Start,
+            End = SelectedSlot.End,
+            CreatedAt = DateTime.UtcNow
+        });
+
+        link.IsUsed = true;
+        await Db.SaveChangesAsync();
+
+        SuccessMessage = "Schůzka byla úspěšně sjednána.";
+        SelectedDate = null;
+        TimeSlots.Clear();
+    }
+
+    private async Task LoadHighlightedDays()
+    {
+        if (OwnerUser == null) return;
+
+        var from = new DateTime(CurrentMonth.Year, CurrentMonth.Month, 1);
+        var to = from.AddMonths(1);
+
+        DaysWithAppointments = await Db.Appointments
+            .Where(a =>
+                a.OwnerUserId == OwnerUser.Id &&
+                !a.IsCancelled &&
+                a.Start >= from &&
+                a.Start < to)
+            .Select(a => a.Start.Date)
+            .Distinct()
+            .ToListAsync();
+    }
+
+    private void CloseModal()
+    {
+        SelectedDate = null;
+        TimeSlots.Clear();
+    }
+
+    private void PrevMonth()
+    {
+        if (!IsPrevDisabled)
+            CurrentMonth = CurrentMonth.AddMonths(-1);
+    }
+
+    private void NextMonth()
+    {
+        if (!IsNextDisabled)
+            CurrentMonth = CurrentMonth.AddMonths(1);
+    }
+
+    private RenderFragment DurationButton(int minutes) => __builder =>
+    {
+        <button class="@(SelectedDuration == minutes
+                            ? "px-3 py-2 rounded-lg border border-blue-600 bg-blue-100 text-blue-700 font-medium"
+                            : "px-3 py-2 rounded-lg border bg-white text-gray-700 hover:bg-gray-50")"
+                @onclick="() => SetDuration(minutes)">
+            @minutes min
+        </button>
+        ;
+    };
+
+    private void SetDuration(int minutes)
+    {
+        SelectedDuration = minutes;
+        _ = GenerateTimeSlots();
+    }
+
+    private string GetSlotClass(TimeSlot slot)
+    {
+        if (slot.Disabled)
+            return "w-full px-3 py-2 rounded bg-gray-100 text-gray-400 cursor-not-allowed";
+
+        if (SelectedSlot == slot)
+            return "w-full px-3 py-2 rounded border border-blue-600 bg-blue-100 text-blue-700 font-medium";
+
+        return "w-full px-3 py-2 rounded border bg-white text-gray-700 hover:bg-gray-50";
+    }
+
+    private class TimeSlot
+    {
+        public DateTime Start { get; set; }
+        public DateTime End { get; set; }
+        public bool Disabled { get; set; }
+        public string Label => $"{Start:HH:mm}-{End:HH:mm}";
+    }
+}

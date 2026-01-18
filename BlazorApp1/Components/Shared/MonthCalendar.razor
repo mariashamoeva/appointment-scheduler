@@ -1,0 +1,123 @@
+﻿@using System.Globalization
+@using BlazorApp1.Services
+
+<div class="w-full select-none">
+
+    <!-- DAYS HEADER -->
+    <div class="grid grid-cols-7 text-center text-xs font-semibold text-gray-500 mb-2">
+        @foreach (var day in DayNames)
+        {
+            <div>@day</div>
+        }
+    </div>
+
+    <!-- CALENDAR GRID -->
+    <div class="grid grid-cols-7 gap-2">
+        @foreach (var cell in Cells)
+        {
+            if (cell.IsEmpty)
+            {
+                <div></div>
+            }
+            else
+            {
+                <button class="@GetCellClass(cell)"
+                        disabled="@cell.IsDisabled"
+                        @onclick="() => SelectDay(cell.Date)">
+                    <span>@cell.Day</span>
+                </button>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public DateTime Month { get; set; }
+    [Parameter] public EventCallback<DateTime> DaySelected { get; set; }
+    [Parameter] public List<DateTime> HighlightedDays { get; set; } = new();
+
+    private readonly List<Cell> Cells = new();
+
+    private string[] DayNames =>
+        new[] { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
+
+    protected override void OnParametersSet()
+    {
+        BuildCalendar();
+    }
+
+    private void BuildCalendar()
+    {
+        Cells.Clear();
+
+        var first = new DateTime(Month.Year, Month.Month, 1);
+        var daysInMonth = DateTime.DaysInMonth(Month.Year, Month.Month);
+
+        // Monday-based offset
+        int offset = ((int)first.DayOfWeek + 6) % 7;
+
+        // empty cells
+        for (int i = 0; i < offset; i++)
+            Cells.Add(Cell.Empty());
+
+        for (int day = 1; day <= daysInMonth; day++)
+        {
+            var date = new DateTime(Month.Year, Month.Month, day);
+
+            bool isPast = date.Date < DateTime.Today;
+            bool isToday = date.Date == DateTime.Today;
+            bool isWeekend = date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
+            bool isHoliday = CzechHolidays.IsHoliday(date);
+            bool isOccupied = HighlightedDays.Any(d => d.Date == date.Date);
+
+            Cells.Add(new Cell
+            {
+                Date = date,
+                Day = day,
+                IsToday = isToday,
+                IsHoliday = isHoliday,
+                IsOccupied = isOccupied,
+                IsDisabled = isPast || isToday || isWeekend || isHoliday
+            });
+        }
+    }
+
+    private async Task SelectDay(DateTime date)
+    {
+        if (DaySelected.HasDelegate)
+            await DaySelected.InvokeAsync(date);
+    }
+
+    private string GetCellClass(Cell c)
+    {
+        var baseCls =
+            "h-12 rounded-lg flex items-center justify-center text-sm font-medium transition";
+
+        if (c.IsDisabled && c.IsHoliday)
+            return baseCls + " bg-red-100 text-red-600 cursor-not-allowed";
+
+        if (c.IsDisabled)
+            return baseCls + " bg-gray-100 text-gray-400 cursor-not-allowed";
+
+        if (c.IsOccupied)
+            return baseCls + " bg-blue-100 text-blue-700 border border-blue-400 hover:bg-blue-200";
+
+        if (c.IsToday)
+            return baseCls + " border border-blue-400 text-blue-600";
+
+        return baseCls + " bg-white border text-gray-800 hover:bg-blue-50 hover:border-blue-400";
+    }
+
+    private class Cell
+    {
+        public DateTime Date { get; set; }
+        public int Day { get; set; }
+        public bool IsDisabled { get; set; }
+        public bool IsOccupied { get; set; }
+        public bool IsToday { get; set; }
+        public bool IsHoliday { get; set; }
+        public bool IsEmpty { get; set; }
+
+        public static Cell Empty() => new() { IsEmpty = true };
+    }
+}
